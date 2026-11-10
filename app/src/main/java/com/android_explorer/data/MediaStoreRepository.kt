@@ -72,6 +72,28 @@ class MediaStoreRepository {
         return out
     }
 
+    /**
+     * One pass over the primary volume's MediaStore rows. VOLUME_EXTERNAL_PRIMARY, not "external":
+     * the latter spans SD cards too, whose media would then be charged to internal storage.
+     */
+    fun breakdown(context: Context): StorageBreakdown {
+        val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+        )
+        val selection = "${MediaStore.MediaColumns.SIZE} > 0"
+        val cursor = context.contentResolver.query(uri, projection, selection, null, null)
+            ?: return StorageBreakdown(emptyMap(), emptyMap())
+        return cursor.use { c ->
+            val rows = generateSequence { if (c.moveToNext()) c else null }.map {
+                Triple(it.getInt(0), it.getString(1), it.getLong(2))
+            }
+            StorageBreakdown.sum(rows)
+        }
+    }
+
     companion object {
         /** Extensions treated as "documents" for the Documents category. */
         val DOC_EXTENSIONS = listOf(

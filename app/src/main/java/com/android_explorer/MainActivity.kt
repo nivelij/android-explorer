@@ -8,6 +8,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -30,9 +38,13 @@ import com.android_explorer.data.VolumeStat
 import com.android_explorer.service.FileJobService
 import com.android_explorer.ui.analyzer.StorageAnalyzerScreen
 import com.android_explorer.ui.browser.BrowserScreen
+import com.android_explorer.ui.browser.DualPaneScreen
 import com.android_explorer.ui.drive.DriveBrowserScreen
 import com.android_explorer.ui.category.CategoryScreen
+import com.android_explorer.job.JobProgress
+import com.android_explorer.job.JobProgressBus
 import com.android_explorer.ui.components.JobProgressDialog
+import com.android_explorer.ui.components.JobStatusBar
 import com.android_explorer.ui.editor.EditorScreen
 import com.android_explorer.ui.gallery.GalleryScreen
 import com.android_explorer.ui.home.HomeScreen
@@ -47,6 +59,8 @@ import com.android_explorer.util.Permissions
 import com.android_explorer.util.PluginManager
 import com.android_explorer.util.ThemeManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -75,6 +89,9 @@ private fun AppRoot() {
     // removable volume sets both to that volume (see the Storage pane's per-volume tap).
     var browseRoot by rememberSaveable { mutableStateOf<String?>(null) }
     var browseLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    // New id each time browsing starts from Home/Search, so the start folder is applied once per
+    // session and not again when rotation swaps the single browser for the two panes.
+    var browseSession by rememberSaveable { mutableStateOf(0L) }
     val rootPath = remember { android.os.Environment.getExternalStorageDirectory().absolutePath }
     // Non-null while viewing a device-wide media category (Documents/Pictures/Music/Video).
     // Stored as the enum name so rememberSaveable can persist it across process death.
@@ -127,70 +144,104 @@ private fun AppRoot() {
     // Reload storage/recents on resume — also catches returning from the All-files settings screen.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { homeViewModel.refresh() }
 
-    Box(Modifier.fillMaxSize()) {
-        val editing = editorFile
-        val viewingPdf = pdfFile
-        val viewingImage = imageFile
-        val browsing = browsePath
-        val category = categoryName?.let { runCatching { MediaCategory.valueOf(it) }.getOrNull() }
-        when {
-            editing != null -> EditorScreen(file = editing, onClose = { editorFile = null })
-            viewingPdf != null -> PdfScreen(file = viewingPdf, onClose = { pdfFile = null })
-            viewingImage != null -> GalleryScreen(file = viewingImage, onClose = { imageFile = null })
-            searching -> SearchScreen(
-                onExit = { searching = false },
-                onOpenFile = openFile,
-                onOpenFolder = { browsePath = it.absolutePath; browseRoot = rootPath; browseLabel = null; searching = false },
-            )
-            category != null -> CategoryScreen(
-                category = category,
-                onExit = { categoryName = null },
-                onOpenFile = openFile,
-            )
-            browsing != null -> BrowserScreen(
-                onExit = { browsePath = null },
-                onOpenFile = openFile,
-                onSearch = { searching = true },
-                startDir = File(browsing),
-                rootDir = browseRoot?.let { File(it) },
-                rootLabel = browseLabel,
-            )
-            driveBrowsing -> DriveBrowserScreen(
-                onExit = { driveBrowsing = false },
-                onOpenFile = openFile,
-            )
-            showRecents -> RecentScreen(
-                viewModel = homeViewModel,
-                onExit = { showRecents = false },
-                onOpenFile = openFile,
-            )
-            analyzing -> StorageAnalyzerScreen(
-                onExit = { analyzing = false },
-                onOpenFile = openFile,
-            )
-            else -> {
-                HomeScreen(
-                    viewModel = homeViewModel,
-                    onBrowse = { vol -> browsePath = vol.path; browseRoot = vol.path; browseLabel = vol.name },
-                    onOpenFolder = { browsePath = it.absolutePath; browseRoot = rootPath; browseLabel = null },
-                    onOpenCategory = { categoryName = it.name },
+    // Only "is a job running" is read here: collecting the progress itself would recompose every
+    // screen on each tick (see JobProgressBus.completions).
+    val jobRunning by remember {
+        JobProgressBus.progress.map { it?.state == JobProgress.State.RUNNING }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    var jobExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(jobRunning) { if (!jobRunning) jobExpanded = false }
+
+    Column(Modifier.fillMaxSize()) {
+        // While the job bar shows it owns the bottom navigation-bar inset, so screens above don't pad
+        // for it twice. Bottom only: in landscape with 3-button navigation the bar sits at the side.
+        val screenInsets = if (jobRunning) {
+            Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+        } else Modifier
+        Box(Modifier.weight(1f).fillMaxWidth().then(screenInsets)) {
+            val editing = editorFile
+            val viewingPdf = pdfFile
+            val viewingImage = imageFile
+            val browsing = browsePath
+            // Two panes need the width of a landscape screen; anything narrower gets the single list.
+            val configuration = LocalConfiguration.current
+            val wide = configuration.screenWidthDp > configuration.screenHeightDp && configuration.screenWidthDp >= 600
+            val category = categoryName?.let { runCatching { MediaCategory.valueOf(it) }.getOrNull() }
+            when {
+                editing != null -> EditorScreen(file = editing, onClose = { editorFile = null })
+                viewingPdf != null -> PdfScreen(file = viewingPdf, onClose = { pdfFile = null })
+                viewingImage != null -> GalleryScreen(file = viewingImage, onClose = { imageFile = null })
+                searching -> SearchScreen(
+                    onExit = { searching = false },
+                    onOpenFile = openFile,
+                    onOpenFolder = {
+                        browsePath = it.absolutePath; browseRoot = rootPath; browseLabel = null; browseSession++
+                        searching = false
+                    },
+                )
+                category != null -> CategoryScreen(
+                    category = category,
+                    onExit = { categoryName = null },
+                    onOpenFile = openFile,
+                )
+                browsing != null && wide -> DualPaneScreen(
+                    onExit = { browsePath = null },
                     onOpenFile = openFile,
                     onSearch = { searching = true },
-                    onRequestAccess = { context.startActivity(Permissions.allFilesAccessIntent(context)) },
-                    onOpenDrive = { driveBrowsing = true },
-                    onOpenRecents = { showRecents = true },
-                    onOpenAnalyzer = { analyzing = true },
+                    session = browseSession,
+                    startDir = File(browsing),
+                    rootDir = browseRoot?.let { File(it) },
+                )
+                browsing != null -> BrowserScreen(
+                    onExit = { browsePath = null },
+                    onOpenFile = openFile,
+                    onSearch = { searching = true },
+                    session = browseSession,
+                    startDir = File(browsing),
+                    rootDir = browseRoot?.let { File(it) },
+                    rootLabel = browseLabel,
+                )
+                driveBrowsing -> DriveBrowserScreen(
+                    onExit = { driveBrowsing = false },
+                    onOpenFile = openFile,
+                )
+                showRecents -> RecentScreen(
+                    viewModel = homeViewModel,
+                    onExit = { showRecents = false },
+                    onOpenFile = openFile,
+                )
+                analyzing -> StorageAnalyzerScreen(
+                    onExit = { analyzing = false },
+                    onOpenFile = openFile,
+                )
+                else -> {
+                    HomeScreen(
+                        viewModel = homeViewModel,
+                        onBrowse = { vol ->
+                            browsePath = vol.path; browseRoot = vol.path; browseLabel = vol.name; browseSession++
+                        },
+                        onOpenFolder = {
+                            browsePath = it.absolutePath; browseRoot = rootPath; browseLabel = null; browseSession++
+                        },
+                        onOpenCategory = { categoryName = it.name },
+                        onOpenFile = openFile,
+                        onSearch = { searching = true },
+                        onRequestAccess = { context.startActivity(Permissions.allFilesAccessIntent(context)) },
+                        onOpenDrive = { driveBrowsing = true },
+                        onOpenRecents = { showRecents = true },
+                        onOpenAnalyzer = { analyzing = true },
+                    )
+                }
+            }
+            update?.let { release ->
+                UpdateDialog(
+                    release = release,
+                    onUpdate = { FileJobService.downloadUpdate(context, release); update = null },
+                    onDismiss = { update = null },
                 )
             }
         }
-        update?.let { release ->
-            UpdateDialog(
-                release = release,
-                onUpdate = { FileJobService.downloadUpdate(context, release); update = null },
-                onDismiss = { update = null },
-            )
-        }
-        // Global overlay: shows extract/compress progress on top of any screen.
-        JobProgressDialog()
+        if (jobRunning) JobStatusBar(onExpand = { jobExpanded = true })
     }
+    JobProgressDialog(showRunning = jobExpanded, onHide = { jobExpanded = false })
 }

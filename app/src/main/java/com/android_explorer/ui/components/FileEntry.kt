@@ -4,7 +4,11 @@ package com.android_explorer.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,10 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,9 +31,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -61,47 +70,78 @@ fun FileListItem(
     // When set, long-pressing the icon tile enters multi-select (Gmail-style). Null (default) leaves
     // the icon inert so the whole-row long-press below is the only long-press affordance.
     onIconLongClick: (() -> Unit)? = null,
+    // One-line variant for the two-pane layout: smaller icon, size only.
+    compact: Boolean = false,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val interaction = remember { MutableInteractionSource() }
+    val onRow = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val onRowMuted = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(bg)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .heightIn(min = if (compact) 44.dp else 56.dp)
+            .rowSurface(selected, interaction)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SelectableIcon(onClick = onClick, onIconLongClick = onIconLongClick) {
-            IconTile(item = item, selected = selected, size = 40.dp)
+            IconTile(item = item, selected = selected, size = if (compact) 32.dp else 40.dp, chip = false)
         }
-        Spacer(Modifier.size(16.dp))
+        Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
         // Name takes the remaining width; metadata is pinned to the far right (Explorer-style).
         Text(
             text = item.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+            color = onRow,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.size(12.dp))
-        Column(horizontalAlignment = Alignment.End) {
+        if (compact) {
             Text(
                 text = sizeText(item, folderSize),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = onRowMuted,
                 maxLines = 1,
             )
-            Spacer(Modifier.size(2.dp))
-            Text(
-                text = Formatting.relativeTime(item.lastModified),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+        } else {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = sizeText(item, folderSize),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = onRowMuted,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.size(2.dp))
+                Text(
+                    text = Formatting.relativeTime(item.lastModified),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onRowMuted,
+                    maxLines = 1,
+                )
+            }
         }
     }
+}
+
+/**
+ * Row background: the selection fill, plus a visible outline while the row holds D-pad / gamepad
+ * focus. Drawn by hand because the default focus state layer is all but invisible on OLED black.
+ */
+@Composable
+private fun Modifier.rowSurface(selected: Boolean, interaction: MutableInteractionSource): Modifier {
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(14.dp)
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val outline = if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, shape) else Modifier
+    return this.clip(shape).background(bg).then(outline)
 }
 
 private fun sizeText(item: FileItem, folderSize: Long?): String = when {
@@ -303,13 +343,15 @@ private fun SelectableIcon(
         Box(
             Modifier
                 .clip(RoundedCornerShape(12.dp))
+                // Not a focus stop of its own: D-pad focus lands on the row, once per row.
+                .focusProperties { canFocus = false }
                 .combinedClickable(onClick = onClick, onLongClick = onIconLongClick),
         ) { content() }
     }
 }
 
 @Composable
-private fun IconTile(item: FileItem, selected: Boolean, size: androidx.compose.ui.unit.Dp) {
+private fun IconTile(item: FileItem, selected: Boolean, size: androidx.compose.ui.unit.Dp, chip: Boolean = true) {
     val accent = colorFor(item)
     val specialRes = specialFolderIconRes(item)
     val glyphSize = Modifier.size(size * 0.55f)
@@ -333,8 +375,8 @@ private fun IconTile(item: FileItem, selected: Boolean, size: androidx.compose.u
         if (rotation <= 90f) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                // A soft chip tinted with the type's accent colour.
-                color = accent.copy(alpha = 0.16f),
+                // A soft chip tinted with the type's accent colour; list rows show the bare glyph.
+                color = if (chip) accent.copy(alpha = 0.16f) else Color.Transparent,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -347,14 +389,14 @@ private fun IconTile(item: FileItem, selected: Boolean, size: androidx.compose.u
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = if (chip) RoundedCornerShape(12.dp) else CircleShape,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.fillMaxSize().graphicsLayer { rotationY = 180f },
+                modifier = Modifier.fillMaxSize().padding(if (chip) 0.dp else size * 0.15f).graphicsLayer { rotationY = 180f },
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        Icons.Rounded.CheckCircle, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary, modifier = glyphSize,
+                        if (chip) Icons.Rounded.CheckCircle else Icons.Rounded.Check, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary, modifier = if (chip) glyphSize else Modifier.size(size * 0.45f),
                     )
                 }
             }

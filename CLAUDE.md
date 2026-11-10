@@ -58,9 +58,12 @@ the code looks right. Every change:
   `TransferClipboard`/`TransferManager` (copy/cut/paste).
 - `data/drive/` — Google Drive backend: `DriveAuth`, `DriveApi`, `DriveRepository`.
 - `ui/<feature>/` — one package per screen (`home`, `browser`, `analyzer`, `category`, `search`,
-  `editor`, `pdf`, `drive`), each a `…Screen` composable + a `…ViewModel`.
-- `ui/components/` — shared composables: rows (`FileEntry.kt`), menus (`FileContextSheet.kt`), icon +
-  accent mapping (`FileIcons.kt`), `StorageMeter`, dialogs.
+  `editor`, `pdf`, `drive`), each a `…Screen` composable + a `…ViewModel`. `browser` has two
+  screens over one `BrowserViewModel`: `BrowserScreen` (portrait) and `DualPaneScreen` (landscape,
+  ≥600dp wide), with menus/dialogs shared through `BrowserDialogs`.
+- `ui/components/` — shared composables: rows (`FileEntry.kt`, Home's `PlaceRow`), menus
+  (`FileContextSheet.kt`), selection bars (`SelectionBars.kt`), icon + accent mapping
+  (`FileIcons.kt`), `StorageSummary` (in `StorageMeter.kt`), dialogs.
 - `archive/` — archive engine (`ArchiveManager`, `ArchiveType`), pure JVM.
 - `job/` — the shared long-job pipeline used by **both** archiving and transfers: `JobProgress`
   (`Kind {EXTRACT, COMPRESS, COPY, MOVE}`), `JobProgressBus`, `JobListener`, `TransferJobs`.
@@ -87,8 +90,10 @@ the code looks right. Every change:
   which dispatches on source→dest (incl. upload/download). Don't branch on local-vs-Drive at call sites.
   Start a paste with `FileJobService.paste(...)`, never by calling `TransferManager` from a ViewModel:
   the service owns the clip (it clears the clipboard) and the screen refreshes off
-  `JobProgressBus.completions`. The clip reaches the service via a `TransferJobs` token — the service
-  must **not** read `TransferClipboard` itself, which would race the clear.
+  `JobProgressBus.completions`. The two-pane "copy/move to the other side" uses
+  `FileJobService.transfer(...)` instead, which must leave the clipboard alone. The clip reaches the
+  service via a `TransferJobs` token — the service must **not** read `TransferClipboard` itself,
+  which would race the clear.
 - **Add a setting** = a SharedPreferences singleton `object` mirroring `ThemeManager`/`PluginManager`
   (`MutableStateFlow` + prefs read/write), `init()`-ed in `App.onCreate`. (DataStore is a dependency but
   is unused — don't reach for it.)
@@ -134,6 +139,27 @@ the code looks right. Every change:
 - **Buffer every archive file sink** (`sink()` in `ArchiveManager`). All app-visible Android storage is
   FUSE-backed, so throughput is dominated by syscall count, and junrar in particular writes in whatever
   granularity it likes — including one byte at a time via `ProgressOutputStream.write(b: Int)`.
+- **Running jobs show as `JobStatusBar`, not a dialog.** `AppRoot` collects only a mapped,
+  `distinctUntilChanged` "is a job running" boolean (never the progress itself — see "Throttle
+  progress" below) and, while true, consumes the navigation-bar inset for the screen above so nothing pads
+  for it twice. The running dialog opens only from a tap on the bar.
+- **One `BrowserViewModel` behind portrait and the left pane; the start folder applies once per
+  session.** Rotation swaps `BrowserScreen` for `DualPaneScreen`, so opening at `startDir` in a
+  plain `LaunchedEffect` would jump back to it on every rotation. `AppRoot` bumps `browseSession`
+  each time browsing starts and screens call `startSession(id, …)`, which ignores a repeat id.
+- **Controller input in `DualPaneScreen`** has four traps, each hit while building it:
+  (1) Android remaps unhandled buttons (`/system/usr/keychars/Generic.kcm`): A→DPAD_CENTER,
+  B→BACK, X→DEL, Y→SPACE. A is left unhandled on purpose (it clicks the focused row); every other
+  button is consumed on key-down *and* key-up. (2) B must be handled directly: a BACK with a row
+  focused is spent by Compose clearing that focus. (3) Face/shoulder buttons do **not** leave touch
+  mode (only D-pad/navigation keys do), and rows are not focusable in touch mode, so a focus move
+  after touching the screen calls `view.requestFocusFromTouch()` first and retries a few frames.
+  (4) The handler is a function reference passed to `onPreviewKeyEvent`, which can keep an old
+  instance across recompositions, so it must read state at call time (`source()`), never a `val`
+  captured from composition. Key events also need *some* focused node to arrive at all: the screen
+  root is `focusable()` and re-takes focus whenever it is lost. Test with
+  `adb shell input gamepad keyevent KEYCODE_BUTTON_X`; the emulator cannot say whether a real
+  handheld swaps A and B.
 - **Throttle progress at the source *and* in the bus.** `JobProgressBus.update()` coalesces running ticks
   to ~10/s (terminal states always pass) so no engine can flood recomposition. Screens must observe
   `JobProgressBus.completions`, not `progress`, or collecting in a top-level composable body invalidates

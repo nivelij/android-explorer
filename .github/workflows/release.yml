@@ -81,9 +81,10 @@ jobs:
 
             Minimalistic Android file explorer (Kotlin + Jetpack Compose, Material 3). Android 12+.
 
-            - Browse all files, storage dashboard + recents
+            - Browse all files; Home with storage split by file type, places and recent files
             - Extract & create archives (ZIP/7z/TAR.*/RAR extract), password-protected extraction, progress + notification
-            - List / Details views with image thumbnails; long-press context menu (copy/cut/paste, rename, zip, extract, details, delete)
+            - Two panes in landscape: copy/move straight to the other side, full game-controller support (D-pad, A/B/X/Y, L1/R1, L2/R2)
+            - List / grid views with image thumbnails; long-press context menu (copy/cut/paste, rename, zip, extract, details, delete)
             - Built-in text editor (line numbers, find, save/save-as)
             - Themes: System / Light / Dark / OLED; portrait & landscape
 

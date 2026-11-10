@@ -1,20 +1,36 @@
 package com.android_explorer.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -39,9 +56,13 @@ import com.android_explorer.util.FileOpener
 import com.android_explorer.util.Formatting
 import java.io.File
 
-/** Observes the shared progress bus and shows a Material dialog while a job runs or has just finished. */
+/**
+ * Observes the shared progress bus. A running job normally shows as [JobStatusBar]; this dialog
+ * covers a running job only when [showRunning] (the bar was tapped), plus passwords, finished jobs
+ * and a downloaded update.
+ */
 @Composable
-fun JobProgressDialog() {
+fun JobProgressDialog(showRunning: Boolean, onHide: () -> Unit) {
     val progress by JobProgressBus.progress.collectAsStateWithLifecycle()
     val p = progress ?: return
     val context = LocalContext.current
@@ -55,8 +76,10 @@ fun JobProgressDialog() {
         return
     }
 
+    if (!p.finished && !showRunning) return
+
     AlertDialog(
-        onDismissRequest = { if (p.finished) JobProgressBus.clear() },
+        onDismissRequest = { if (p.finished) JobProgressBus.clear() else onHide() },
         title = { Text(dialogTitle(p)) },
         text = {
             if (p.finished) FinishedBody(p) else RunningBody(p)
@@ -68,7 +91,87 @@ fun JobProgressDialog() {
                 TextButton(onClick = { FileJobService.cancel(context) }) { Text("Cancel") }
             }
         },
+        dismissButton = if (p.finished) null else {
+            { TextButton(onClick = onHide) { Text("Hide") } }
+        },
     )
+}
+
+/**
+ * The running job as one slim bar along the bottom, so it never covers what you're looking at.
+ * Tapping it opens the full dialog; Cancel is on the bar itself.
+ */
+@Composable
+fun JobStatusBar(onExpand: () -> Unit, modifier: Modifier = Modifier) {
+    val progress by JobProgressBus.progress.collectAsStateWithLifecycle()
+    val p = progress?.takeIf { it.state == JobProgress.State.RUNNING } ?: return
+    val context = LocalContext.current
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.fillMaxWidth().clickable(onClick = onExpand),
+    ) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        kindIcon(p.kind),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.size(12.dp))
+                    Text(
+                        p.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        barStatus(p),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    IconButton(onClick = { FileJobService.cancel(context) }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel")
+                    }
+                }
+                val barModifier = Modifier.fillMaxWidth().padding(end = 12.dp).height(4.dp)
+                if (p.indeterminate) {
+                    LinearProgressIndicator(modifier = barModifier, strokeCap = StrokeCap.Round)
+                } else {
+                    LinearProgressIndicator(
+                        progress = { p.fraction },
+                        modifier = barModifier,
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun kindIcon(kind: JobProgress.Kind) = when (kind) {
+    JobProgress.Kind.EXTRACT -> Icons.Rounded.Unarchive
+    JobProgress.Kind.COMPRESS -> Icons.Rounded.Archive
+    JobProgress.Kind.COPY -> Icons.Rounded.ContentCopy
+    JobProgress.Kind.MOVE -> Icons.AutoMirrored.Rounded.DriveFileMove
+    JobProgress.Kind.UPDATE -> Icons.Rounded.SystemUpdate
+}
+
+private fun barStatus(p: JobProgress): String = when {
+    p.totalBytes > 0 -> "${Formatting.bytes(p.processedBytes)} / ${Formatting.bytes(p.totalBytes)}"
+    p.totalEntries > 0 -> "${p.processedEntries} / ${p.totalEntries}"
+    else -> Formatting.bytes(p.processedBytes)
 }
 
 @Composable

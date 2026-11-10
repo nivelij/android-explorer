@@ -391,13 +391,21 @@ class FileJobService : Service() {
          * clipboard — so the job is not racing the caller for it.
          */
         fun paste(context: Context, clip: TransferClipboard.Clip, dest: NodeRef) {
+            transfer(context, clip, dest)
+            TransferClipboard.clear()
+        }
+
+        /**
+         * Copies or moves [clip] without touching the clipboard — the two-pane "copy to the other
+         * side", which must not wipe something the user copied separately.
+         */
+        fun transfer(context: Context, clip: TransferClipboard.Clip, dest: NodeRef) {
             val token = TransferJobs.stash(clip, dest)
             val i = Intent(context, FileJobService::class.java).apply {
                 action = ACTION_COPY
                 putExtra(EXTRA_TOKEN, token)
             }
             context.startForegroundService(i)
-            TransferClipboard.clear()
         }
 
         fun extract(context: Context, archivePath: String, destPath: String, password: String? = null) {

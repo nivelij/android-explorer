@@ -44,7 +44,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = FileRepository()
     // The volume root the current browse session is bounded to (internal by default; set to a
     // removable volume's mount when browsing an SD card / USB). navigateUp stops here.
-    private var root: File = repo.storageRoot
+    var root: File = repo.storageRoot
+        private set
 
     private val _state = MutableStateFlow(BrowserUiState(dir = root))
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
@@ -110,6 +111,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         navigateTo(startDir)
     }
 
+    private var session: Long? = null
+
+    /**
+     * [openAt], but only once per browse session. The same ViewModel backs the single browser and
+     * the left pane, and rotating swaps one for the other; without this, every swap would jump back
+     * to the folder the session started in.
+     */
+    fun startSession(id: Long, rootDir: File, startDir: File) {
+        if (session == id) return
+        session = id
+        openAt(rootDir, startDir)
+    }
+
     /** Returns false when already at the storage root (caller may then exit the screen). */
     fun navigateUp(): Boolean {
         val current = _state.value.dir
@@ -141,6 +155,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val sel = _state.value.selected.toMutableSet()
         sel.add(item.path)
         _state.value = _state.value.copy(selectionMode = true, selected = sel)
+    }
+
+    fun selectAll() {
+        val s = _state.value
+        _state.value = s.copy(selectionMode = true, selected = s.items.map { it.path }.toSet())
     }
 
     fun clearSelection() {
@@ -204,6 +223,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         // progress. The service owns the clip from here: it clears the clipboard and the screen
         // refreshes off JobProgressBus.completions.
         FileJobService.paste(getApplication(), clip, NodeRef.Local(_state.value.dir))
+    }
+
+    /** Copies or moves [items] straight into [dest] (the other pane), leaving the clipboard alone. */
+    fun sendTo(items: List<FileItem>, dest: File, move: Boolean) {
+        if (items.isEmpty()) return
+        FileJobService.transfer(getApplication(), TransferClipboard.Clip(items, move), NodeRef.Local(dest))
+        clearSelection()
     }
 
     fun createFolder(name: String) {

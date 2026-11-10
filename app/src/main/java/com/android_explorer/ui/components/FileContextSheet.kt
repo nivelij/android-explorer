@@ -45,8 +45,8 @@ import com.android_explorer.data.FileItem
 import com.android_explorer.util.Formatting
 import kotlinx.coroutines.launch
 
-/** One row in the long-press context menu. */
-private data class ContextAction(
+/** One action in the long-press context menu or the selection action bar. */
+data class ContextAction(
     val icon: ImageVector,
     val label: String,
     val destructive: Boolean = false,

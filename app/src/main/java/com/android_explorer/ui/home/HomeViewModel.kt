@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.android_explorer.data.FileDetails
 import com.android_explorer.data.FileItem
 import com.android_explorer.data.FileRepository
+import com.android_explorer.data.MediaStoreRepository
 import com.android_explorer.data.RecentFilesRepository
+import com.android_explorer.data.StorageBreakdown
 import com.android_explorer.data.StorageRepository
 import com.android_explorer.data.VolumeStat
 import com.android_explorer.service.FileJobService
@@ -23,6 +25,8 @@ data class HomeUiState(
     val hasAccess: Boolean = false,
     val volumes: List<VolumeStat> = emptyList(),
     val recents: List<FileItem> = emptyList(),
+    // Null until the MediaStore pass finishes; Home draws a plain used/free bar until then.
+    val breakdown: StorageBreakdown? = null,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -30,6 +34,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val storageRepo = StorageRepository(app)
     private val recentsRepo = RecentFilesRepository(app)
     private val fileRepo = FileRepository()
+    private val mediaRepo = MediaStoreRepository()
 
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
@@ -43,12 +48,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             _state.value = _state.value.copy(loading = true, hasAccess = hasAccess)
             val volumes = withContext(Dispatchers.IO) { storageRepo.volumes() }
             val recents = if (hasAccess) withContext(Dispatchers.IO) { recentsRepo.recentFiles() } else emptyList()
-            _state.value = HomeUiState(
+            _state.value = _state.value.copy(
                 loading = false,
                 hasAccess = hasAccess,
                 volumes = volumes,
                 recents = recents,
             )
+            if (hasAccess) {
+                val breakdown = withContext(Dispatchers.IO) {
+                    runCatching { mediaRepo.breakdown(getApplication()) }.getOrNull()
+                }
+                _state.value = _state.value.copy(breakdown = breakdown)
+            }
         }
     }
 
