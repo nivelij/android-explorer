@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
@@ -128,9 +129,12 @@ fun DriveContextSheet(
     onCut: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    // Google-native files only: the built-in viewers can't edit them. Null hides the action.
+    onOpenInGoogleApp: (() -> Unit)? = null,
 ) {
     val actions = buildList {
         add(ContextAction(Icons.Rounded.OpenInNew, "Open", onClick = onOpen))
+        onOpenInGoogleApp?.let { add(ContextAction(Icons.Rounded.EditNote, "Edit in Google app", onClick = it)) }
         add(ContextAction(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy))
         add(ContextAction(Icons.Rounded.ContentCut, "Cut", onClick = onCut))
         add(ContextAction(Icons.Rounded.DriveFileRenameOutline, "Rename", onClick = onRename))
@@ -190,8 +194,10 @@ private fun ContextMenu(item: FileItem, onDismiss: () -> Unit, actions: List<Con
 /** Shared header: coloured type icon + file name + size · extension (or "Folder"). */
 @Composable
 private fun MenuHeader(item: FileItem, modifier: Modifier = Modifier) {
+    val googleLabel = item.googleLabel
     val subtitle = when {
         item.isDirectory -> "Folder"
+        googleLabel != null -> googleLabel
         item.extension.isNotEmpty() -> "${Formatting.bytes(item.size)} · ${item.extension.uppercase()}"
         else -> Formatting.bytes(item.size)
     }

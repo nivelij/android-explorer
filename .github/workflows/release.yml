@@ -85,6 +85,7 @@ jobs:
             - Extract & create archives (ZIP/7z/TAR.*/RAR extract), password-protected extraction, progress + notification
             - Two panes in landscape: copy/move straight to the other side, full game-controller support (D-pad, A/B/X/Y, L1/R1, L2/R2)
             - List / grid views with image thumbnails; long-press context menu (copy/cut/paste, rename, zip, extract, details, delete)
+            - Google Drive: browse and transfer files, and view Google Docs, Sheets, Slides and Drawings in the app
             - Built-in text editor (line numbers, find, save/save-as)
             - Themes: System / Light / Dark / OLED; portrait & landscape
 

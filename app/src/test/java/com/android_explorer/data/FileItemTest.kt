@@ -101,4 +101,13 @@ class FileItemTest {
         // path is used as the LazyColumn key / selection id, so it must be stable per Drive id.
         assertEquals(driveItem(id = "same").path, driveItem(id = "same", name = "other.pdf").path)
     }
+
+    @Test
+    fun `a drive shortcut reads its target but keeps its own identity`() {
+        val sheet = "application/vnd.google-apps.spreadsheet"
+        val ref = NodeRef.Drive("link", "root", "application/vnd.google-apps.shortcut", NodeRef.ShortcutTarget("real", sheet))
+        assertEquals("link", ref.id)
+        assertEquals("real", ref.contentId)
+        assertEquals(sheet, ref.contentMimeType)
+    }
 }

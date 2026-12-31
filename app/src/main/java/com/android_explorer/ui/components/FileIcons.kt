@@ -17,6 +17,9 @@ import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.android_explorer.data.FileItem
+import com.android_explorer.data.NodeRef
+import com.android_explorer.data.drive.DRIVE_FOLDER_MIME
+import com.android_explorer.data.drive.googleTypeLabel
 
 /**
  * Every entry maps to one [FileKind]: a rounded Material glyph plus a fixed accent colour.
@@ -40,8 +43,22 @@ enum class FileKind(val icon: ImageVector, val color: Color) {
     FILE(Icons.Rounded.InsertDriveFile, Color(0xFF90A4AE)); // neutral
 }
 
+/** "Google Sheets" etc. for a Google-native Drive file (or a shortcut to one), else null. */
+val FileItem.googleLabel: String? get() = (location as? NodeRef.Drive)?.let { googleTypeLabel(it.contentMimeType) }
+
+/** Google-native names carry no extension, so these are recognised by MIME type. */
+private fun kindForGoogleType(item: FileItem): FileKind? =
+    when ((item.location as? NodeRef.Drive)?.contentMimeType) {
+        DRIVE_FOLDER_MIME -> FileKind.FOLDER
+        "application/vnd.google-apps.document" -> FileKind.DOC
+        "application/vnd.google-apps.spreadsheet" -> FileKind.SHEET
+        "application/vnd.google-apps.presentation" -> FileKind.SLIDES
+        "application/vnd.google-apps.drawing" -> FileKind.IMAGE
+        else -> null
+    }
+
 /** Resolves the [FileKind] for a UI file item (directories/archives first, then by extension). */
-fun kindOf(item: FileItem): FileKind = when {
+fun kindOf(item: FileItem): FileKind = kindForGoogleType(item) ?: when {
     item.isDirectory -> FileKind.FOLDER
     item.isArchive -> FileKind.ARCHIVE
     else -> kindForExtension(item.extension)

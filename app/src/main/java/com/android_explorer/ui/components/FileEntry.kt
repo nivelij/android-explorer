@@ -55,6 +55,7 @@ private fun subtitle(item: FileItem, folderSize: Long?): String {
     return when {
         item.isDirectory && folderSize != null -> "$time  •  ${Formatting.bytes(folderSize)}"
         item.isDirectory -> time
+        item.googleLabel != null -> "${item.googleLabel}  •  $time"
         else -> "${Formatting.bytes(item.size)}  •  $time"
     }
 }
@@ -146,7 +147,7 @@ private fun Modifier.rowSurface(selected: Boolean, interaction: MutableInteracti
 
 private fun sizeText(item: FileItem, folderSize: Long?): String = when {
     item.isDirectory -> folderSize?.let { Formatting.bytes(it) } ?: "—"
-    else -> Formatting.bytes(item.size)
+    else -> item.googleLabel ?: Formatting.bytes(item.size)
 }
 
 /** Richer row: bigger leading visual with real image thumbnails, plus type + size/date. */

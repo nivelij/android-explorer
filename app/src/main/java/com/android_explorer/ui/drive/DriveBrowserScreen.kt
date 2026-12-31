@@ -1,5 +1,6 @@
 package com.android_explorer.ui.drive
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,22 +29,31 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.android_explorer.data.FileItem
+import com.android_explorer.data.NodeRef
+import com.android_explorer.data.drive.DRIVE_FOLDER_MIME
+import com.android_explorer.data.drive.driveWebUrl
+import com.android_explorer.data.drive.exportFor
+import com.android_explorer.data.drive.isGoogleNative
 import com.android_explorer.job.JobProgressBus
 import com.android_explorer.ui.components.ConfirmDialog
 import com.android_explorer.ui.components.DriveContextSheet
 import com.android_explorer.ui.components.FileListItem
 import com.android_explorer.ui.components.ProgressDialog
 import com.android_explorer.ui.components.TextPromptDialog
+import com.android_explorer.util.FileOpener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
  * Read/write Google Drive browser. Reuses [FileListItem]: folders navigate in-place; files download to
- * cache then hand off to [onOpenFile]. Long-press → [DriveContextSheet] (copy/cut/rename/delete); the
+ * cache (Google Docs/Sheets/Slides are exported to a viewable copy) then hand off to [onOpenFile].
+ * Long-press → [DriveContextSheet] (copy/cut/rename/delete); the
  * top bar has New-folder and (when the shared clipboard is non-empty) Paste, which uploads/moves/copies
  * into the current folder via the shared transfer engine.
  */
@@ -58,6 +68,7 @@ fun DriveBrowserScreen(
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val clip by viewModel.hasClipboard.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var downloading by remember { mutableStateOf<String?>(null) }
     var contextItem by remember { mutableStateOf<FileItem?>(null) }
     var renameItem by remember { mutableStateOf<FileItem?>(null) }
@@ -72,15 +83,25 @@ fun DriveBrowserScreen(
     }
     BackHandler { if (!viewModel.goUp()) onExit() }
 
+    fun openInGoogleApp(ref: NodeRef.Drive) = FileOpener.openUrl(context, driveWebUrl(ref.contentId))
+
     // Folder → navigate; file → download to cache then open via the shared resolver.
     fun activate(item: FileItem) {
-        if (item.isDirectory) {
-            viewModel.openFolder(item)
-        } else {
-            downloading = item.name
-            scope.launch {
-                runCatching { viewModel.localFileFor(item) }.onSuccess { onOpenFile(FileItem.from(it)) }
-                downloading = null
+        val ref = item.location as? NodeRef.Drive ?: return
+        when {
+            ref.contentMimeType == DRIVE_FOLDER_MIME -> viewModel.openFolder(item)
+            isGoogleNative(ref.contentMimeType) && exportFor(ref.contentMimeType) == null -> openInGoogleApp(ref)
+            else -> {
+                downloading = item.name
+                scope.launch {
+                    runCatching { viewModel.localFileFor(item) }
+                        .onSuccess { onOpenFile(FileItem.from(it)) }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            Toast.makeText(context, "Can't open ${item.name}: ${it.message}", Toast.LENGTH_LONG).show()
+                        }
+                    downloading = null
+                }
             }
         }
     }
@@ -150,6 +171,9 @@ fun DriveBrowserScreen(
             item = item,
             onDismiss = { contextItem = null },
             onOpen = { activate(item); contextItem = null },
+            onOpenInGoogleApp = (item.location as? NodeRef.Drive)
+                ?.takeIf { isGoogleNative(it.contentMimeType) }
+                ?.let { ref -> { openInGoogleApp(ref); contextItem = null } },
             onCopy = { viewModel.copyToClipboard(item, cut = false); contextItem = null },
             onCut = { viewModel.copyToClipboard(item, cut = true); contextItem = null },
             onRename = { renameItem = item; contextItem = null },

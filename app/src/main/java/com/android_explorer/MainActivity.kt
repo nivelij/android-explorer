@@ -35,6 +35,7 @@ import com.android_explorer.data.AppUpdateRepository
 import com.android_explorer.data.FileItem
 import com.android_explorer.data.MediaCategory
 import com.android_explorer.data.VolumeStat
+import com.android_explorer.data.drive.SHEET_EXPORT_EXTENSION
 import com.android_explorer.service.FileJobService
 import com.android_explorer.ui.analyzer.StorageAnalyzerScreen
 import com.android_explorer.ui.browser.BrowserScreen
@@ -52,6 +53,7 @@ import com.android_explorer.ui.home.HomeViewModel
 import com.android_explorer.ui.home.RecentScreen
 import com.android_explorer.ui.pdf.PdfScreen
 import com.android_explorer.ui.search.SearchScreen
+import com.android_explorer.ui.sheet.SheetScreen
 import com.android_explorer.ui.theme.AndroidExplorerTheme
 import com.android_explorer.ui.update.UpdateDialog
 import com.android_explorer.util.FileOpener
@@ -102,6 +104,7 @@ private fun AppRoot() {
     var editorFile by remember { mutableStateOf<File?>(null) }
     var pdfFile by remember { mutableStateOf<File?>(null) }
     var imageFile by remember { mutableStateOf<File?>(null) }
+    var sheetFile by remember { mutableStateOf<File?>(null) }
     // True while browsing Google Drive (a top-level destination, like the local browser).
     var driveBrowsing by rememberSaveable { mutableStateOf(false) }
     // True while viewing the full recent-files list (reached from the Home "Recent" strip).
@@ -120,11 +123,11 @@ private fun AppRoot() {
                 item.isEditableText && PluginManager.textEditorEnabled -> editorFile = f
                 item.isPdf && PluginManager.pdfReaderEnabled -> pdfFile = f
                 item.isImage && PluginManager.imageViewerEnabled -> imageFile = f
+                item.extension == SHEET_EXPORT_EXTENSION -> sheetFile = f
                 item.extension == "apk" -> FileOpener.installApk(context, f)
                 else -> FileOpener.open(context, f)
             }
         }
-        // Drive items have no local file yet — download-to-cache then open is wired in a later step.
     }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -162,6 +165,7 @@ private fun AppRoot() {
             val editing = editorFile
             val viewingPdf = pdfFile
             val viewingImage = imageFile
+            val viewingSheet = sheetFile
             val browsing = browsePath
             // Two panes need the width of a landscape screen; anything narrower gets the single list.
             val configuration = LocalConfiguration.current
@@ -171,6 +175,7 @@ private fun AppRoot() {
                 editing != null -> EditorScreen(file = editing, onClose = { editorFile = null })
                 viewingPdf != null -> PdfScreen(file = viewingPdf, onClose = { pdfFile = null })
                 viewingImage != null -> GalleryScreen(file = viewingImage, onClose = { imageFile = null })
+                viewingSheet != null -> SheetScreen(file = viewingSheet, onClose = { sheetFile = null })
                 searching -> SearchScreen(
                     onExit = { searching = false },
                     onOpenFile = openFile,

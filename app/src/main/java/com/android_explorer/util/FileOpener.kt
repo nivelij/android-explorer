@@ -2,6 +2,7 @@ package com.android_explorer.util
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -22,6 +23,15 @@ object FileOpener {
             context.startActivity(Intent.createChooser(intent, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             Toast.makeText(context, "Can't open: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Opens a link in whichever app handles it (a matching Google app, or the browser). */
+    fun openUrl(context: Context, url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Toast.makeText(context, "Can't open link: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 

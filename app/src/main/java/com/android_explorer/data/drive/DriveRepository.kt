@@ -20,13 +20,22 @@ class DriveRepository {
     /**
      * Ensure a local copy of a Drive [item] exists in the cache and return it (downloading if needed).
      * Keyed by Drive id so re-opening reuses the cached file; the original name is preserved so the
-     * editor/PDF reader/"open with" see the right extension.
+     * editor/PDF reader/"open with" see the right extension. Google-native files are exported again on
+     * every open, because they are usually being edited elsewhere and the listing can't tell.
      */
     suspend fun downloadToCache(context: Context, item: FileItem): File {
         val ref = item.location as? NodeRef.Drive ?: error("downloadToCache on a non-Drive item")
-        val dir = File(context.cacheDir, "drive/${ref.id}").apply { mkdirs() }
-        val dest = File(dir, item.name)
-        if (!dest.exists() || dest.length() == 0L) DriveApi.download(context, ref.id, dest)
+        val dir = File(context.cacheDir, "drive/${ref.contentId}")
+        if (isGoogleNative(ref.contentMimeType)) {
+            val export = exportFor(ref.contentMimeType) ?: error("${item.name} can't be exported")
+            dir.deleteRecursively()
+            dir.mkdirs()
+            return File(dir, exportFileName(item.name, export))
+                .also { DriveApi.export(context, ref.contentId, export, it) }
+        }
+        dir.mkdirs()
+        val dest = File(dir, localFileName(item.name))
+        if (!dest.exists() || dest.length() == 0L) DriveApi.download(context, ref.contentId, dest)
         return dest
     }
 
@@ -135,11 +144,11 @@ class DriveRepository {
     }
 
     private fun DriveFile.toFileItem(): FileItem = FileItem(
-        location = NodeRef.Drive(id = id, parentId = parentId, mimeType = mimeType),
+        location = NodeRef.Drive(id = id, parentId = parentId, mimeType = mimeType, target = shortcutTarget),
         name = name,
         isDirectory = isFolder,
         size = size,
         lastModified = modifiedTime,
-        isArchive = !isFolder && ArchiveType.fromFileName(name) != null,
+        isArchive = !isFolder && !isGoogleNative(mimeType) && ArchiveType.fromFileName(name) != null,
     )
 }

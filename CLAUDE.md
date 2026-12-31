@@ -58,7 +58,7 @@ the code looks right. Every change:
   `TransferClipboard`/`TransferManager` (copy/cut/paste).
 - `data/drive/` — Google Drive backend: `DriveAuth`, `DriveApi`, `DriveRepository`.
 - `ui/<feature>/` — one package per screen (`home`, `browser`, `analyzer`, `category`, `search`,
-  `editor`, `pdf`, `drive`), each a `…Screen` composable + a `…ViewModel`. `browser` has two
+  `editor`, `pdf`, `sheet`, `drive`), each a `…Screen` composable + a `…ViewModel`. `browser` has two
   screens over one `BrowserViewModel`: `BrowserScreen` (portrait) and `DualPaneScreen` (landscape,
   ≥600dp wide), with menus/dialogs shared through `BrowserDialogs`.
 - `ui/components/` — shared composables: rows (`FileEntry.kt`, Home's `PlaceRow`), menus
@@ -186,6 +186,15 @@ the code looks right. Every change:
   **gate the feature**: `DriveAuth.isSupported()` probes `GoogleApiAvailability.isGooglePlayServicesAvailable()
   == SUCCESS` and, when false, `DriveSection` renders the disabled `UnsupportedCard` (cloud-off + short
   reason) instead of Connect. Certification is device-wide, so probe once (not per-tap).
+- **Google-native Drive files have no bytes.** `alt=media` is refused, so viewing goes through
+  `DriveApi.export` with the format from `exportFor` (`GoogleNative.kt`). They are re-exported on every
+  open, never cached. A shortcut has its own id: read through `NodeRef.Drive.contentId`, but
+  rename/move/delete through `id`. `downloadInto` deliberately has no export: cut + paste would trash
+  the live document and keep only a converted copy.
+- **`SheetScreen`** shows Google's zipped web-page export in a WebView. JavaScript must stay on (charts
+  are drawn by scripts in the zip). When zoomed out, WebView pans the *visual* viewport, which
+  `position: sticky` ignores, so a small script feeds that offset to the pinned headers. The WebView
+  needs `clipToBounds()` or it paints white over the tab row.
 - **Dialogs with a text field must use `ImeSafeDialog`, never a bare `AlertDialog`.** Material 3's
   `AlertDialog` applies no IME insets and stacks its actions *below* the field, so on a short window —
   a 7" 16:9 handheld in landscape leaves ~150dp above the stock keyboard against ~230dp of dialog, and

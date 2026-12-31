@@ -87,7 +87,7 @@ class DriveBrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openFolder(item: FileItem) {
         val ref = item.location as? NodeRef.Drive ?: return
-        stack.addLast(Frame(ref.id, item.name))
+        stack.addLast(Frame(ref.contentId, item.name))
         load()
     }
 

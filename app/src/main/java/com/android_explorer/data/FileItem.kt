@@ -10,7 +10,21 @@ import java.io.File
  */
 sealed interface NodeRef {
     data class Local(val file: File) : NodeRef
-    data class Drive(val id: String, val parentId: String?, val mimeType: String) : NodeRef
+    /**
+     * [target] is set only for a Drive shortcut. Reading goes through [contentId]/[contentMimeType];
+     * rename, move and delete must keep using [id], or they would act on the original file.
+     */
+    data class Drive(
+        val id: String,
+        val parentId: String?,
+        val mimeType: String,
+        val target: ShortcutTarget? = null,
+    ) : NodeRef {
+        val contentId: String get() = target?.id ?: id
+        val contentMimeType: String get() = target?.mimeType ?: mimeType
+    }
+
+    data class ShortcutTarget(val id: String, val mimeType: String)
 }
 
 /** A single entry surfaced to the UI, from either the local filesystem or Google Drive. */

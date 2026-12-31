@@ -1,6 +1,7 @@
 package com.android_explorer.data.drive
 
 import android.content.Context
+import com.android_explorer.data.NodeRef
 import com.android_explorer.data.VolumeStat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /** Google Drive folder MIME type — everything else is treated as a file. */
 const val DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -27,24 +29,28 @@ data class DriveFile(
     val size: Long,
     val modifiedTime: Long,
     val parentId: String?,
+    val shortcutTarget: NodeRef.ShortcutTarget? = null,
 ) {
     val isFolder: Boolean get() = mimeType == DRIVE_FOLDER_MIME
 }
 
 /**
  * Drive REST v3 client over OkHttp. Every call authorizes with a fresh access token from [DriveAuth];
- * a 401 (expired token) is retried once with a new token. Reads: list/download/about. Writes: upload,
+ * a 401 (expired token) is retried once with a new token. Reads: list/download/export/about. Writes: upload,
  * createFolder, rename, move, trash, copy (Phase 2).
  */
 object DriveApi {
     private const val BASE = "https://www.googleapis.com/drive/v3"
     private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id"
     private val client = OkHttpClient()
+    // Google converts the whole file before sending the first byte.
+    private val exportClient = client.newBuilder().readTimeout(2, TimeUnit.MINUTES).build()
     private val JSON = "application/json; charset=UTF-8".toMediaType()
 
     class NotAuthorizedException : IOException("No Drive access token — reconnect required")
+    class HttpException(val code: Int) : IOException("Drive download failed: HTTP $code")
 
-    private const val FILE_FIELDS = "id,name,mimeType,size,modifiedTime,parents"
+    private const val FILE_FIELDS = "id,name,mimeType,size,modifiedTime,parents,shortcutDetails(targetId,targetMimeType)"
 
     // ---- reads ----
 
@@ -94,11 +100,21 @@ object DriveApi {
     /** Download the media content of [fileId] to [dest]. Caller supplies a cache/target file. */
     suspend fun download(context: Context, fileId: String, dest: File): Unit =
         withContext(Dispatchers.IO) {
-            val token = DriveAuth.accessToken(context) ?: throw NotAuthorizedException()
-            val req = get("$BASE/files/$fileId?alt=media", token)
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IOException("Drive download failed: HTTP ${resp.code}")
-                dest.outputStream().use { out -> resp.body?.byteStream()?.copyTo(out) }
+            fetch(context, client, "$BASE/files/$fileId?alt=media", dest)
+        }
+
+    /** Convert the Google-native file [fileId] to [export] and save it to [dest]. */
+    suspend fun export(context: Context, fileId: String, export: DriveExport, dest: File): Unit =
+        withContext(Dispatchers.IO) {
+            val url = "$BASE/files/$fileId/export?mimeType=${urlEncode(export.mimeType)}"
+            try {
+                fetch(context, exportClient, url, dest)
+            } catch (e: HttpException) {
+                // files.export refuses anything over 10 MB; the file's own export link isn't held to that.
+                if (e.code != 403) throw e
+                val link = execJson(context) { get("$BASE/files/$fileId?fields=exportLinks", it) }
+                    .optJSONObject("exportLinks")?.optString(export.mimeType)?.ifEmpty { null } ?: throw e
+                fetch(context, exportClient, link, dest)
             }
         }
 
@@ -168,6 +184,34 @@ object DriveApi {
 
     // ---- internals ----
 
+    /**
+     * Stream [url] to [dest] through a temporary file, so an interrupted download never leaves a
+     * partial file under the real name.
+     */
+    private suspend fun fetch(context: Context, http: OkHttpClient, url: String, dest: File) {
+        val part = File.createTempFile("drive", ".part", dest.parentFile)
+        try {
+            repeat(2) { attempt ->
+                val token = DriveAuth.accessToken(context) ?: throw NotAuthorizedException()
+                http.newCall(get(url, token)).execute().use { resp ->
+                    // An export link answers with a sign-in page, not an error, when it rejects the token.
+                    if (http === exportClient && resp.body?.contentType()?.subtype == "html") throw HttpException(403)
+                    when {
+                        resp.isSuccessful -> {
+                            part.outputStream().use { out -> resp.body?.byteStream()?.copyTo(out) }
+                            if (!part.renameTo(dest)) part.copyTo(dest, overwrite = true)
+                            return
+                        }
+                        resp.code == 401 && attempt == 0 -> Unit // refresh + retry
+                        else -> throw HttpException(resp.code)
+                    }
+                }
+            }
+        } finally {
+            part.delete()
+        }
+    }
+
     private fun get(url: String, token: String): Request =
         Request.Builder().url(url).bearer(token).build()
 
@@ -192,6 +236,7 @@ object DriveApi {
 
     private fun parseFile(o: JSONObject): DriveFile {
         val parents = o.optJSONArray("parents")
+        val shortcut = o.optJSONObject("shortcutDetails")
         return DriveFile(
             id = o.getString("id"),
             name = o.optString("name"),
@@ -199,6 +244,9 @@ object DriveApi {
             size = o.optString("size").toLongOrNull() ?: 0L,
             modifiedTime = parseRfc3339(o.optString("modifiedTime")),
             parentId = if (parents != null && parents.length() > 0) parents.getString(0) else null,
+            shortcutTarget = shortcut?.let {
+                NodeRef.ShortcutTarget(it.optString("targetId"), it.optString("targetMimeType"))
+            },
         )
     }
 
